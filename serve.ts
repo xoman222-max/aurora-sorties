@@ -1,5 +1,7 @@
-// Tiny static server for local play-testing: `node serve.ts` then open
-// http://localhost:8080 (the game is game/index.html and its modules).
+// Aurora Sorties v2 — a tiny static server for local play (Node 22).
+// Serves game/ at http://localhost:8080 with no dependencies, so the
+// exact files that are handed in are the files you fly.
+
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -17,9 +19,11 @@ const types: Record<string, string> = {
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
-  const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-  const path = normalize(join(root, rel));
-  if (!path.startsWith(root)) { res.writeHead(403).end('forbidden'); return; }
+  const path = normalize(join(root, url.pathname === '/' ? 'index.html' : url.pathname));
+  if (!path.startsWith(root)) {
+    res.writeHead(403).end('forbidden');
+    return;
+  }
   try {
     const body = await readFile(path);
     res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream' });
@@ -27,4 +31,4 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end('not found');
   }
-}).listen(8080, () => console.log('Aurora Sorties at http://localhost:8080'));
+}).listen(8080, () => console.log('Aurora Sorties v2 at http://localhost:8080'));

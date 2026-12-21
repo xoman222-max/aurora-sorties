@@ -1,10 +1,11 @@
-// Aurora Sorties — entry program (Node 22, standard library only).
-// The game itself is the static site in game/ (index.html plus ES modules,
-// no network, no build step). This program hands it in: it copies game/ and
-// screenshots/ from beside this file into the output directory and writes
-// dossier.json there with the vendored make.fun library, which is the
-// summary the judge reads. In the grader the output is /output; locally,
-// MAKEFUN_OUTPUT_DIR stands in for it:
+// Aurora Sorties v2 — entry program (Node 22, standard library only).
+// The game is the static site in game/: 252 seeded sorties across 14
+// mission kinds, 8 aircraft, 48 part swaps and 24 faults and weather
+// events, with no build step and no network. This program hands it in:
+// it copies game/ and screenshots/ from beside this file into the output
+// directory and writes dossier.json there with the vendored make.fun
+// library, which is the summary the judge reads. In the grader the
+// output is /output; locally, MAKEFUN_OUTPUT_DIR stands in for it:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 // Play locally with `node serve.ts`, then open http://localhost:8080.
 
@@ -35,8 +36,8 @@ const caps: DossierCaps = {
 
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log('Aurora Sorties: game/, screenshots/ and dossier.json written to ' + out);
+  console.log('Aurora Sorties v2: 252 sorties, game/, screenshots/ and dossier.json written to ' + out);
 } catch (err) {
-  console.error('Aurora Sorties: dossier refused: ' + (err instanceof Error ? err.message : String(err)));
+  console.error('Aurora Sorties v2: dossier refused: ' + (err instanceof Error ? err.message : String(err)));
   process.exitCode = 1;
 }

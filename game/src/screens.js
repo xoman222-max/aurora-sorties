@@ -1,277 +1,217 @@
-// Aurora Sorties — hangar, career and debrief screens.
-// Drawn over a live render of the archipelago at dusk, so the menu itself
-// shows the world you are about to fly. Each draw returns its clickable
-// buttons; main.js owns the state and the click handling.
+// Aurora Sorties v2 — screens.js
+// Menu, sortie board, hangar and briefing. The scale of the game is on
+// these screens in plain sight: the 252-sortie pool by kind, all 8
+// aircraft, the 48-part swap grid and the 24 faults and weather events.
 
-import { PLANES, SORTIES, UPGRADES, WEATHERS, ACHIEVEMENTS } from './data.js';
-import { levelOf, rankOf, xpForNextLevel, formatTime, clamp } from './flight.js';
-import { roundRect } from './render.js';
+import { AIRCRAFT, PARTS, PART_SLOTS, FAULTS, WEATHER_EVENTS, MISSION_KINDS, RANKS } from './catalog.js';
+import { SORTIE_POOL, sortiesOfKind } from './generator.js';
+import { drawStatsBar } from './instruments.js';
 
-const FONT = '"Segoe UI", system-ui, sans-serif';
-const INK = '#eaf4ff', DIM = '#a9c6de', ACCENT = '#39e6c3', GOLD = '#ffd97a';
-
-function panel(ctx, x, y, w, h, fill = 'rgba(7,16,34,0.88)') {
-  ctx.fillStyle = fill;
-  roundRect(ctx, x, y, w, h, 14); ctx.fill();
-  ctx.strokeStyle = 'rgba(120,200,255,0.35)';
-  ctx.lineWidth = 1.5; ctx.stroke();
+function panel(ctx, x, y, w, h, title) {
+  ctx.fillStyle = 'rgba(8,15,30,0.88)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(120,180,230,0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, w, h);
+  if (title) {
+    ctx.fillStyle = '#ffd94f';
+    ctx.font = '800 22px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, x + 18, y + 26);
+  }
 }
-function button(ctx, buttons, id, x, y, w, h, label, opts = {}) {
-  const active = !!opts.active;
-  ctx.fillStyle = active ? 'rgba(57,230,195,0.9)' : opts.primary ? 'rgba(255,180,58,0.95)' : 'rgba(24,44,74,0.92)';
-  roundRect(ctx, x, y, w, h, 10); ctx.fill();
-  ctx.strokeStyle = active || opts.primary ? 'rgba(255,255,255,0.65)' : 'rgba(130,190,240,0.45)';
-  ctx.lineWidth = 1.6; ctx.stroke();
-  ctx.fillStyle = active || opts.primary ? '#07231c' : INK;
-  ctx.font = '800 ' + (opts.font || 19) + 'px ' + FONT;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + w / 2, y + h / 2 + 1);
-  ctx.textBaseline = 'alphabetic';
-  buttons.push({ id, x, y, w, h });
-}
-function text(ctx, str, x, y, size, color = INK, weight = 600, align = 'left') {
+
+function text(ctx, str, x, y, size, color, align = 'left', weight = 600) {
   ctx.fillStyle = color;
-  ctx.font = weight + ' ' + size + 'px ' + FONT;
+  ctx.font = `${weight} ${size}px "Segoe UI", system-ui, sans-serif`;
   ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
   ctx.fillText(str, x, y);
 }
-function statBar(ctx, x, y, w, label, frac) {
-  text(ctx, label, x, y + 4, 13, DIM, 700);
-  ctx.fillStyle = 'rgba(255,255,255,0.14)';
-  roundRect(ctx, x + 74, y - 6, w, 10, 5); ctx.fill();
-  ctx.fillStyle = ACCENT;
-  roundRect(ctx, x + 74, y - 6, w * clamp(frac, 0, 1), 10, 5); ctx.fill();
+
+export function rankName(xp, rankXp) {
+  let i = 0;
+  rankXp.forEach((need, idx) => { if (xp >= need) i = idx; });
+  return RANKS[i];
 }
 
-export function drawHangar(ctx, W, H, ui, career) {
-  const buttons = [];
-  ctx.fillStyle = 'rgba(4,9,22,0.42)';
-  ctx.fillRect(0, 0, W, H);
+export function drawMenu(ctx, W, H, career, rankXp, t) {
+  drawStatsBar(ctx, W, 0);
+  text(ctx, 'AURORA SORTIES', W / 2, 108, 72, '#ffffff', 'center', 800);
+  text(ctx, 'A coastal flight career under the northern lights', W / 2, 156, 25, '#bfe0f5', 'center');
+  text(ctx,
+    `${SORTIE_POOL.length} seeded sorties · ${MISSION_KINDS.length} mission kinds · ${AIRCRAFT.length} aircraft · ` +
+    `${PARTS.length} part swaps · ${FAULTS.length} faults + ${WEATHER_EVENTS.length} weather events`,
+    W / 2, 196, 22, '#ffd94f', 'center', 700);
 
-  // Title block
-  text(ctx, 'AURORA SORTIES', 44, 66, 46, '#ffffff', 900);
-  text(ctx, 'Ten sorties over one archipelago — gates, rescues, fires, night mail.', 46, 96, 18, DIM, 600);
-  // Career chip, top-right
-  panel(ctx, W - 372, 26, 328, 78);
-  text(ctx, rankOf(career) + '  ·  Lv ' + levelOf(career), W - 348, 58, 21, GOLD, 800);
-  text(ctx, '⬢ ' + career.credits + ' credits    XP ' + career.xp +
-       '    Sorties ' + career.sortiesDone + '/' + career.sortiesFlown, W - 348, 86, 16, INK, 700);
-
-  const tabs = [['sorties', '✈ SORTIES (10)'], ['aircraft', '🛩 AIRCRAFT (4)'],
-                ['upgrades', '🔧 UPGRADES (12)'], ['career', '🏅 CAREER']];
-  tabs.forEach(([id, label], i) => {
-    button(ctx, buttons, 'tab:' + id, 44 + i * 252, 116, 238, 46, label,
-           { active: ui.tab === id, font: 18 });
+  panel(ctx, 70, 238, 520, 330, 'MISSION KINDS — PICK YOUR WORK');
+  MISSION_KINDS.forEach((kind, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    const x = 96 + col * 262;
+    const y = 292 + row * 38;
+    const done = career.kindsDone.has(kind.id);
+    text(ctx, `${done ? '✓' : '·'} ${kind.name}`, x, y, 19, done ? '#7dff9a' : '#eaf5ff');
+    text(ctx, `×${sortiesOfKind(kind.id).length}`, x + 232, y, 17, '#8fb6d4', 'right');
   });
 
-  panel(ctx, 44, 176, W - 88, H - 176 - 96);
-  if (ui.tab === 'sorties') drawSorties(ctx, W, ui, career, buttons);
-  else if (ui.tab === 'aircraft') drawAircraft(ctx, W, ui, career, buttons);
-  else if (ui.tab === 'upgrades') drawUpgrades(ctx, W, ui, career, buttons);
-  else drawCareer(ctx, W, H, career);
-
-  const sortie = SORTIES[ui.selSortie];
-  const plane = PLANES[ui.selPlane];
-  const canFly = career.ownedPlanes.includes(plane.id);
-  text(ctx, 'Selected: ' + sortie.name + '  ·  ' + plane.name + '  ·  weather ' +
-       WEATHERS[sortie.weather].name, 46, H - 52, 18, INK, 700);
-  text(ctx, 'Arrows/WASD fly · Shift/Ctrl throttle · G gear · B brake · F action · C camera',
-       46, H - 24, 15, DIM, 600);
-  button(ctx, buttons, 'fly', W - 316, H - 84, 272, 62,
-         canFly ? '▶  FLY THIS SORTIE' : 'BUY THE AIRCRAFT FIRST',
-         { primary: canFly, font: 21 });
-  return buttons;
-}
-
-function drawSorties(ctx, W, ui, career, buttons) {
-  const x0 = 68, y0 = 196, cardW = (W - 136 - 16) / 2, cardH = 72;
-  SORTIES.forEach((s, i) => {
-    const col = i % 2, row = Math.floor(i / 2);
-    const x = x0 + col * (cardW + 16), y = y0 + row * (cardH + 9);
-    const sel = ui.selSortie === i;
-    ctx.fillStyle = sel ? 'rgba(57,230,195,0.20)' : 'rgba(20,38,66,0.85)';
-    roundRect(ctx, x, y, cardW, cardH, 11); ctx.fill();
-    ctx.strokeStyle = sel ? ACCENT : 'rgba(130,190,240,0.35)';
-    ctx.lineWidth = sel ? 2.6 : 1.3; ctx.stroke();
-    const done = career.completed[s.id] || 0;
-    text(ctx, s.name, x + 16, y + 28, 20, '#ffffff', 800);
-    text(ctx, (done ? '✓×' + done + '  ' : '') + s.kind + ' · ' + WEATHERS[s.weather].name +
-         ' · par ' + formatTime(s.par) + ' · ⬢' + s.reward +
-         (career.bestTimes[s.id] ? ' · best ' + formatTime(career.bestTimes[s.id]) : ''),
-         x + 16, y + 54, 15, sel ? '#c9fff2' : DIM, 700);
-    buttons.push({ id: 'sortie:' + i, x, y, w: cardW, h: cardH });
-  });
-  const s = SORTIES[ui.selSortie];
-  text(ctx, '“' + s.brief + '”   Objectives: ' + s.objectives.map((o) => o.kind).join(' → '),
-       68, y0 + 5 * (cardH + 9) + 26, 17, GOLD, 700);
-}
-
-function drawAircraft(ctx, W, ui, career, buttons) {
-  const x0 = 68, y0 = 200, cardW = (W - 136 - 36) / 4, cardH = 356;
-  PLANES.forEach((p, i) => {
-    const x = x0 + i * (cardW + 12);
-    const owned = career.ownedPlanes.includes(p.id);
-    const sel = ui.selPlane === i;
-    ctx.fillStyle = sel ? 'rgba(57,230,195,0.18)' : 'rgba(20,38,66,0.85)';
-    roundRect(ctx, x, y0, cardW, cardH, 12); ctx.fill();
-    ctx.strokeStyle = sel ? ACCENT : 'rgba(130,190,240,0.35)';
-    ctx.lineWidth = sel ? 2.6 : 1.3; ctx.stroke();
-    drawPlanePortrait(ctx, x + cardW / 2, y0 + 74, p);
-    text(ctx, p.name, x + cardW / 2, y0 + 140, 19, '#ffffff', 800, 'center');
-    text(ctx, p.role, x + cardW / 2, y0 + 164, 15, GOLD, 700, 'center');
-    wrapText(ctx, p.blurb, x + 16, y0 + 190, cardW - 32, 15, DIM);
-    statBar(ctx, x + 16, y0 + 248, cardW - 112, 'SPEED', p.topSpeed / 125);
-    statBar(ctx, x + 16, y0 + 272, cardW - 112, 'TURN', p.turn / 1.35);
-    statBar(ctx, x + 16, y0 + 296, cardW - 112, 'CLIMB', p.climb / 22);
-    statBar(ctx, x + 16, y0 + 320, cardW - 112, 'HULL', p.hull / 200);
-    const label = owned ? (sel ? '✓ SELECTED' : 'SELECT') :
-      (levelOf(career) >= p.unlockLevel ? 'BUY ⬢' + p.price : 'Lv ' + p.unlockLevel + ' · ⬢' + p.price);
-    button(ctx, buttons, 'plane:' + i, x + 16, y0 + cardH - 52, cardW - 32, 40, label,
-           { active: sel && owned, font: 16 });
-  });
-}
-
-// Side-profile portrait of each aircraft in its own paint.
-function drawPlanePortrait(ctx, cx, cy, p) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.fillStyle = p.paint;
-  ctx.beginPath();
-  ctx.moveTo(-92, 12);
-  ctx.quadraticCurveTo(-96, -8, -62, -14);
-  ctx.lineTo(38, -16);
-  ctx.quadraticCurveTo(88, -12, 96, 2);
-  ctx.quadraticCurveTo(88, 14, 40, 16);
-  ctx.lineTo(-58, 16);
-  ctx.quadraticCurveTo(-88, 16, -92, 12);
-  ctx.fill();
-  ctx.fillStyle = p.paint2;
-  ctx.beginPath(); // tail fin
-  ctx.moveTo(-92, -10); ctx.lineTo(-104, -44); ctx.lineTo(-78, -42); ctx.lineTo(-66, -14);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath(); // wing
-  ctx.moveTo(-6, 10); ctx.lineTo(26, 10); ctx.lineTo(48, 40); ctx.lineTo(12, 40);
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = p.canopy;
-  ctx.beginPath();
-  ctx.ellipse(26, -17, 26, 10, -0.08, 0, 6.29); ctx.fill();
-  if (p.id === 'heron') { // floats
-    ctx.fillStyle = p.paint2;
-    roundRect(ctx, -46, 34, 118, 11, 5); ctx.fill();
-  } else if (p.id === 'falcon') {
-    ctx.fillStyle = 'rgba(140,230,255,0.85)';
-    ctx.beginPath(); ctx.arc(-96, 2, 8, 0, 6.29); ctx.fill();
-  } else {
-    ctx.strokeStyle = 'rgba(230,240,250,0.75)';
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(98, -30); ctx.lineTo(98, 34); ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function drawUpgrades(ctx, W, ui, career, buttons) {
-  const x0 = 68, y0 = 196, cardW = (W - 136 - 24) / 3, cardH = 86;
-  UPGRADES.forEach((u, i) => {
-    const col = i % 3, row = Math.floor(i / 3);
-    const x = x0 + col * (cardW + 12), y = y0 + row * (cardH + 10);
-    const owned = career.upgrades.includes(u.id);
-    const afford = career.credits >= u.price;
-    ctx.fillStyle = owned ? 'rgba(57,230,195,0.16)' : 'rgba(20,38,66,0.85)';
-    roundRect(ctx, x, y, cardW, cardH, 11); ctx.fill();
-    ctx.strokeStyle = owned ? ACCENT : 'rgba(130,190,240,0.35)';
-    ctx.lineWidth = owned ? 2.2 : 1.3; ctx.stroke();
-    text(ctx, u.cat.toUpperCase(), x + 14, y + 24, 13, GOLD, 800);
-    text(ctx, u.name, x + 14, y + 48, 19, '#ffffff', 800);
-    text(ctx, u.desc, x + 14, y + 72, 14, DIM, 600);
-    const label = owned ? '✓ FITTED' : '⬢ ' + u.price;
-    button(ctx, buttons, 'upgrade:' + u.id, x + cardW - 118, y + 14, 104, 38, label,
-           { active: owned, primary: !owned && afford, font: 16 });
-  });
-  text(ctx, 'Upgrades apply to every aircraft you fly and change real flight numbers.',
-       68, y0 + 4 * (cardH + 10) + 28, 16, DIM, 600);
-}
-
-function drawCareer(ctx, W, H, career) {
-  const x = 84, y = 226;
-  text(ctx, rankOf(career), x, y + 16, 38, '#ffffff', 900);
-  const next = xpForNextLevel(career);
-  const lvl = levelOf(career);
-  const curBase = (lvl - 1) * (lvl - 1) * 90;
-  const frac = next ? (career.xp - curBase) / (next - curBase) : 1;
-  ctx.fillStyle = 'rgba(255,255,255,0.14)';
-  roundRect(ctx, x, y + 34, 520, 16, 8); ctx.fill();
-  ctx.fillStyle = ACCENT;
-  roundRect(ctx, x, y + 34, 520 * clamp(frac, 0, 1), 16, 8); ctx.fill();
-  text(ctx, next ? 'XP ' + career.xp + ' / ' + next + ' to next rank' : 'Top rank reached',
-       x, y + 76, 16, DIM, 700);
-  const stats = [
-    ['Credits', '⬢ ' + career.credits],
-    ['Sorties completed', career.sortiesDone + ' of ' + career.sortiesFlown + ' flown'],
-    ['Landings', String(career.landings)],
-    ['Flight time', formatTime(career.totalFlightTime)],
-    ['Aircraft owned', career.ownedPlanes.length + ' / ' + PLANES.length],
-    ['Upgrades fitted', career.upgrades.length + ' / ' + UPGRADES.length],
-    ['Sortie types cleared', Object.keys(career.completed).length + ' / ' + SORTIES.length],
+  panel(ctx, 630, 238, 580, 330, 'YOUR CAREER');
+  const lines = [
+    [`Pilot rank`, rankName(career.xp, rankXp)],
+    [`Credits`, `${career.credits} cr`],
+    [`Experience`, `${career.xp} XP`],
+    [`Sorties completed`, `${career.completed} / ${SORTIE_POOL.length}`],
+    [`Aircraft owned`, `${career.ownedAircraft.size} / ${AIRCRAFT.length}`],
+    [`Parts owned`, `${career.ownedParts.size} / ${PARTS.length}`],
+    [`Achievements`, `${career.achievements.size} / 12`],
   ];
-  stats.forEach(([k, v], i) => {
-    text(ctx, k, x, y + 122 + i * 34, 18, DIM, 700);
-    text(ctx, v, x + 300, y + 122 + i * 34, 18, INK, 800);
+  lines.forEach(([k, v], i) => {
+    text(ctx, k, 662, 296 + i * 38, 21, '#8fb6d4');
+    text(ctx, v, 1178, 296 + i * 38, 21, '#ffffff', 'right', 700);
   });
-  text(ctx, 'ACHIEVEMENTS', W / 2 + 60, y + 16, 20, GOLD, 800);
-  ACHIEVEMENTS.forEach((a, i) => {
-    const ay = y + 52 + i * 42;
-    const got = career.achievements.includes(a.id);
-    text(ctx, (got ? '🏅 ' : '○ ') + a.name, W / 2 + 60, ay, 18, got ? '#ffffff' : DIM, 800);
-    text(ctx, a.desc, W / 2 + 60, ay + 20, 14, DIM, 600);
-  });
+
+  const blink = Math.sin(t * 2.6) > -0.35;
+  if (blink) text(ctx, 'ENTER — sortie board      H — hangar      ←/→ — aircraft', W / 2, 622, 26, '#ffffff', 'center', 800);
+  text(ctx, 'Arrows/WASD fly · Shift/Ctrl throttle · F action · G gear · B brake · C camera · P pause · M mute',
+    W / 2, 664, 19, '#9fd8ff', 'center');
 }
 
-export function drawDebrief(ctx, W, H, f, result, career) {
-  const buttons = [];
-  ctx.fillStyle = 'rgba(4,9,22,0.55)';
-  ctx.fillRect(0, 0, W, H);
-  const w = 640, h = 470, x = W / 2 - w / 2, y = H / 2 - h / 2;
-  panel(ctx, x, y, w, h, 'rgba(7,16,34,0.94)');
-  const title = f.success ? 'SORTIE COMPLETE' : 'SORTIE LOST';
-  text(ctx, title, W / 2, y + 64, 40, f.success ? ACCENT : '#ff7a6e', 900, 'center');
-  text(ctx, f.sortie.name + ' · ' + f.plane.name, W / 2, y + 98, 19, DIM, 700, 'center');
+export function drawBoard(ctx, W, H, career, kindIndex, selected) {
+  drawStatsBar(ctx, W, 0);
+  const kind = MISSION_KINDS[kindIndex];
+  text(ctx, `SORTIE BOARD — ${SORTIE_POOL.length} SEEDED SORTIES`, W / 2, 70, 34, '#ffffff', 'center', 800);
+  text(ctx, `←/→ mission kind (${kindIndex + 1}/${MISSION_KINDS.length}) · ↑/↓ variant · ENTER brief · ESC menu`,
+    W / 2, 106, 20, '#9fd8ff', 'center');
+  panel(ctx, 60, 132, 470, 520, `${kind.name.toUpperCase()} — 18 VARIANTS`);
+  text(ctx, kind.brief, 82, 182, 18, '#bfe0f5');
+  sortiesOfKind(kind.id).forEach((s, i) => {
+    const y = 218 + i * 24;
+    if (i === selected) {
+      ctx.fillStyle = 'rgba(255,217,79,0.2)';
+      ctx.fillRect(76, y - 11, 438, 22);
+    }
+    const done = career.bestTimes[s.id];
+    text(ctx, `${s.code}  ${s.time} · ${s.weather}`, 88, y, 17, i === selected ? '#ffd94f' : '#eaf5ff', 'left', i === selected ? 800 : 600);
+    text(ctx, done ? `✓ ${Math.floor(done / 60)}:${String(done % 60).padStart(2, '0')}` : `${s.pay} cr`, 500, y, 17, done ? '#7dff9a' : '#8fb6d4', 'right');
+  });
+  const s = sortiesOfKind(kind.id)[selected];
+  panel(ctx, 560, 132, 660, 520, `BRIEFING — ${s.code}`);
   const rows = [
-    ['Time', formatTime(f.time) + '  (par ' + formatTime(f.sortie.par) + (result.underPar ? ' — under par!)' : ')')],
-    ['Score', String(f.score)],
-    ['Objectives', f.objectiveIndex + ' / ' + f.sortie.objectives.length],
-    ['Max altitude', Math.round(f.maxAltitude) + ' m'],
-    ['Distance flown', (f.distanceFlown / 1000).toFixed(1) + ' km'],
-    ['Hull remaining', Math.round(f.hull / f.stats.hull * 100) + '%'],
-    ['Credits earned', '⬢ ' + result.credits],
-    ['XP earned', '+' + result.xp + '   (' + rankOf(career) + ')'],
+    ['Mission', `${kind.name} #${s.variant} of 18`],
+    ['Route', `${s.legs} objective legs + landing · ${s.routeKm} km`],
+    ['Stops', s.route.map((l) => l.place).join(' → ')],
+    ['Time / weather', `${s.time} · ${s.weather} · wind ${s.wind}`],
+    ['Weather event due', s.weatherEvent.name],
+    ['Fault risk', `${Math.round(s.faultRisk * 100)}% (parts can lower it)`],
+    ['Par time', `${Math.floor(s.parSeconds / 60)}:${String(s.parSeconds % 60).padStart(2, '0')}`],
+    ['Pay / XP', `${s.pay} credits · ${s.xp} XP`],
+    ['Objective', kind.brief],
   ];
   rows.forEach(([k, v], i) => {
-    text(ctx, k, x + 70, y + 146 + i * 34, 19, DIM, 700);
-    text(ctx, v, x + w - 70, y + 146 + i * 34, 19, INK, 800, 'right');
+    text(ctx, k, 592, 196 + i * 44, 20, '#8fb6d4');
+    const wrapped = v.length > 44 ? `${v.slice(0, 44)}…` : v;
+    text(ctx, wrapped, 1188, 196 + i * 44, 20, '#ffffff', 'right', 700);
   });
-  if (result.newAchievements.length) {
-    const names = result.newAchievements
-      .map((id) => (ACHIEVEMENTS.find((a) => a.id === id) || {}).name).join(', ');
-    text(ctx, '🏅 New achievement: ' + names, W / 2, y + h - 86, 18, GOLD, 800, 'center');
-  }
-  button(ctx, buttons, 'again', x + 70, y + h - 66, 230, 48, '↻ FLY AGAIN', { font: 18 });
-  button(ctx, buttons, 'hangar', x + w - 300, y + h - 66, 230, 48, 'HANGAR', { primary: true, font: 18 });
-  return buttons;
+  text(ctx, 'ENTER — take off', 890, 612, 26, '#7dff9a', 'center', 800);
 }
 
-function wrapText(ctx, str, x, y, maxW, size, color) {
-  ctx.font = '600 ' + size + 'px ' + FONT;
-  ctx.fillStyle = color;
-  ctx.textAlign = 'left';
-  const words = str.split(' ');
-  let line = '', ly = y;
-  for (const word of words) {
-    const test = line ? line + ' ' + word : word;
-    if (ctx.measureText(test).width > maxW && line) {
-      ctx.fillText(line, x, ly);
-      line = word; ly += size + 5;
-    } else line = test;
+export function drawHangar(ctx, W, H, career, aircraftIndex, slotIndex, partIndex, fitted) {
+  drawStatsBar(ctx, W, 0);
+  text(ctx, `HANGAR — ${AIRCRAFT.length} AIRCRAFT · ${PARTS.length} PART SWAPS · ${FAULTS.length + WEATHER_EVENTS.length} EVENTS`,
+    W / 2, 66, 32, '#ffffff', 'center', 800);
+  text(ctx, `Credits ${career.credits} cr · ←/→ aircraft · ↑/↓ slot · ,/. part · ENTER buy/fit · ESC menu`,
+    W / 2, 100, 19, '#9fd8ff', 'center');
+
+  // All eight aircraft, one card each.
+  AIRCRAFT.forEach((a, i) => {
+    const x = 36 + i * 154;
+    const selected = i === aircraftIndex;
+    ctx.fillStyle = selected ? 'rgba(255,217,79,0.18)' : 'rgba(8,15,30,0.85)';
+    ctx.fillRect(x, 122, 144, 128);
+    ctx.strokeStyle = selected ? '#ffd94f' : 'rgba(120,180,230,0.4)';
+    ctx.lineWidth = selected ? 3 : 1.6;
+    ctx.strokeRect(x, 122, 144, 128);
+    // Mini plane silhouette in its paint.
+    ctx.save();
+    ctx.translate(x + 72, 168);
+    ctx.fillStyle = a.paint;
+    ctx.beginPath();
+    ctx.moveTo(-56, 12); ctx.lineTo(0, -4); ctx.lineTo(56, 12); ctx.lineTo(40, 20); ctx.lineTo(0, 10); ctx.lineTo(-40, 20);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = a.accent;
+    ctx.beginPath();
+    ctx.ellipse(0, 8, 11, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const short = a.name.split(' ').slice(0, 2).join(' ');
+    text(ctx, short, x + 72, 208, 16, '#ffffff', 'center', 700);
+    const owned = career.ownedAircraft.has(a.id);
+    text(ctx, owned ? `${a.top} kt · owned` : `${a.top} kt · ${a.price} cr`, x + 72, 230, 15, owned ? '#7dff9a' : '#ffb52e', 'center');
+  });
+
+  // The 48-part grid: six slots, eight options each.
+  panel(ctx, 36, 266, 800, 356, `PART SWAPS — ${PART_SLOTS.length} SLOTS × 8 = ${PARTS.length}`);
+  PART_SLOTS.forEach((slot, si) => {
+    const y = 326 + si * 48;
+    text(ctx, slot, 58, y, 18, si === slotIndex ? '#ffd94f' : '#8fb6d4', 'left', 700);
+    PARTS.filter((p) => p.slot === slot).forEach((p, pi) => {
+      const x = 196 + pi * 78;
+      const isFitted = fitted[si] === p.name;
+      const isCursor = si === slotIndex && pi === partIndex;
+      const owned = career.ownedParts.has(p.name);
+      ctx.fillStyle = isFitted ? 'rgba(125,255,154,0.25)' : owned ? 'rgba(90,150,210,0.28)' : 'rgba(40,52,72,0.6)';
+      ctx.fillRect(x, y - 17, 70, 34);
+      ctx.strokeStyle = isCursor ? '#ffd94f' : 'rgba(140,180,220,0.35)';
+      ctx.lineWidth = isCursor ? 3 : 1.2;
+      ctx.strokeRect(x, y - 17, 70, 34);
+      text(ctx, isFitted ? 'FITTED' : owned ? 'OWNED' : `${p.cost}`, x + 35, y, 13,
+        isFitted ? '#7dff9a' : owned ? '#bfe0f5' : '#ffb52e', 'center', 700);
+    });
+  });
+  const cursorPart = PARTS.filter((p) => p.slot === PART_SLOTS[slotIndex])[partIndex];
+  text(ctx, `${cursorPart.name} — ${cursorPart.blurb}`, 436, 604, 19, '#ffffff', 'center', 700);
+
+  // Faults and weather events the pilot must be ready for.
+  panel(ctx, 856, 266, 388, 356, `${FAULTS.length} FAULTS + ${WEATHER_EVENTS.length} WEATHER`);
+  FAULTS.forEach((fault, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    text(ctx, `⚠ ${fault.name}`, 876 + col * 192, 318 + row * 24, 14.5, '#ffb0a3');
+  });
+  WEATHER_EVENTS.forEach((ev, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    text(ctx, `☁ ${ev.name}`, 876 + col * 192, 512 + row * 23, 14.5, '#9fd8ff');
+  });
+  text(ctx, 'Faults change how she flies. Parts fight back.', 1050, 608, 15, '#bfe0f5', 'center');
+}
+
+export function drawResult(ctx, W, H, flight, career, newAchievements) {
+  drawStatsBar(ctx, W, 0);
+  const ok = flight.success;
+  text(ctx, ok ? 'SORTIE COMPLETE' : 'SORTIE LOST', W / 2, 150, 58, ok ? '#7dff9a' : '#ff8a7a', 'center', 800);
+  text(ctx, flight.failReason, W / 2, 204, 25, '#eaf5ff', 'center');
+  panel(ctx, 390, 248, 500, 300, `${flight.sortie.code} — ${flight.sortie.kind.name}`);
+  const rows = ok ? [
+    ['Pay + bonuses', `${flight.score} credits`],
+    ['XP earned', `${flight.sortie.xp} XP`],
+    ['Time', `${Math.floor(flight.elapsed / 60)}:${String(Math.floor(flight.elapsed % 60)).padStart(2, '0')} (par ${Math.floor(flight.sortie.parSeconds / 60)}:${String(flight.sortie.parSeconds % 60).padStart(2, '0')})`],
+    ['Hull remaining', `${Math.round(flight.hull)}`],
+    ['Fault survived', flight.fault ? flight.fault.name : 'none'],
+    ['Career', `${career.credits} cr · ${career.completed}/${SORTIE_POOL.length} sorties`],
+  ] : [
+    ['Legs completed', `${flight.legIndex} / ${flight.sortie.route.length}`],
+    ['Fault', flight.fault ? flight.fault.name : 'none'],
+    ['Weather', flight.weatherEvent ? flight.weatherEvent.name : flight.sortie.weather],
+    ['Career', `${career.credits} cr · ${career.completed}/${SORTIE_POOL.length} sorties`],
+  ];
+  rows.forEach(([k, v], i) => {
+    text(ctx, k, 424, 312 + i * 40, 21, '#8fb6d4');
+    text(ctx, v, 856, 312 + i * 40, 21, '#ffffff', 'right', 700);
+  });
+  if (newAchievements.length) {
+    text(ctx, `🏆 ${newAchievements.map((a) => a.name).join(' · ')}`, W / 2, 586, 23, '#ffd94f', 'center', 800);
   }
-  if (line) ctx.fillText(line, x, ly);
-  return ly;
+  text(ctx, 'ENTER — sortie board      ESC — menu', W / 2, 640, 25, '#ffffff', 'center', 800);
 }
